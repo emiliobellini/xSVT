@@ -8,7 +8,7 @@
 (*Definitions*)
 
 
-(* ::Subsection::Closed:: *)
+(* ::Subsection:: *)
 (*Scalar Field*)
 
 
@@ -32,6 +32,10 @@ DefTensorSVT[pertX[LI[order]], {M1, M3}, PrintAs -> "\[Delta]X", ScalarPertQ->Tr
 
 DefTensor[scalarvelcov[\[Mu]], M4, PrintAs -> "\!\(\*SubscriptBox[\(V\), \(X\)]\)"]
 DefTensorPerturbation[pertscalarvelcov[LI[order], \[Mu]], scalarvelcov[\[Mu]], M4, PrintAs -> "\!\(\*SubscriptBox[\(\[Delta]V\), \(X\)]\)"]
+
+
+DefTensorSVT[pertxi[LI[order]], {M1, M3}, PrintAs -> "\[Xi]", ScalarPertQ->True]
+DefTensorSVT[pertchi[LI[order]], {M1, M3}, PrintAs -> "\[Chi]", ScalarPertQ->True]
 
 
 (* ::Subsection::Closed:: *)

@@ -18,7 +18,7 @@ Options[GlobalOptionsSVT] = {
 GlobalOptionsSVT[opt_, OptionsPattern[]] := Return@OptionValue@opt;
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*Utilities*)
 
 
@@ -309,7 +309,8 @@ mySeparateMetric[ders_, tan_][expr_] := Module[{idxs,tmp,count},
 ]
 
 
-DivTraceFree[expr1_+expr2_] := DivTraceFree[expr1] + DivTraceFree[expr2]
+(* Walk the summands without building a recursive chain for large expansions. *)
+DivTraceFree[expr_Plus] := Map[DivTraceFree, expr]
 DivTraceFree[expr_, OptionsPattern[{GlobalOptionsSVT}]] := Module[
 	{
 	tan3 = Tangent@OptionValue@Manifold3D,
@@ -345,7 +346,7 @@ DivTraceFree[expr_, OptionsPattern[{GlobalOptionsSVT}]] := Module[
 End[];
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*Import/Export*)
 
 
@@ -857,7 +858,7 @@ DefTensorSVT[tensor_, man_, sym_, opts : OptionsPattern[{DefTensorSVT, GlobalOpt
 (*Manipulation of expressions*)
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*Listify*)
 
 
@@ -987,7 +988,7 @@ GRToBuildingBlocks[expr_, cd_?CovDQ, opts:OptionsPattern[{GRToBuildingBlocks, Gl
 ]
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*Conformal Transformations*)
 
 
@@ -1032,7 +1033,7 @@ InverseConformalTransformation[expr_] := Module[{tmp},
 (*3+1 Decomposition*)
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*SplitAndExpand*)
 
 
@@ -1201,7 +1202,7 @@ SVTPerturbation[expr_, order_, opts : OptionsPattern[{SVTPerturbation, GlobalOpt
 ]
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*SVTExpand*)
 
 
@@ -1248,7 +1249,7 @@ SVTExpand[expr_, opts:OptionsPattern[{SVTExpand, GlobalOptionsSVT}]] := Module[
 		tmpexpr = tmpexpr /.SymmetricSpaceRules[CovDOfMetric@metric3, kappa];
 	];
 	If[usederived,
-		tmpexpr = tmpexpr //.Flatten[derivedrules];
+		tmpexpr = tmpexpr //. Dispatch[derivedrules];
 	];
 
 	If[checkdivtracefree,
@@ -1431,7 +1432,7 @@ SVTDecomposition[expr_, orderPT_, freeindsrules_, opts : OptionsPattern[{SVTDeco
 (*PrintWell*)
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*PrintWell*)
 
 
@@ -1831,6 +1832,113 @@ QuasiStaticSoft[expr_, DeltaLeading_] := Module[
 ]
 
 
+(* ::Subsection:: *)
+(*WeakField*)
+
+
+Clear@WeakField
+WeakField[expr_] := WeakField[expr, 0]
+WeakField[expr_, DeltaLeading_] := Module[
+	{
+	wPhi         = 1,
+	wPsi         = 1,
+	wChi         = 1,
+	wP           = 1,
+	wSvec        = 2,
+	whten        = 2,
+	wDensity     = 0,
+	wVelocity    = 1,
+	wPressure    = 1,
+	wShear       = 1,
+	wVelocityVec = 2,
+	wShearVec    = 2,
+	wShearTen    = 2,
+	wTders       = 0,
+	wSders       = -1/2,
+	tmp, perts, coeffs, order, OrderPerts, TimeDerivativeOrder, minorder, posorder
+	},
+	
+	OrderPerts[term_] := Module[{nSders, nTders, pertslist, count},
+		(* Get number of derivatives and list of perturbations *)
+		nSders = Length[IndicesOf[PD,TangentM3][term]];
+		nTders = Length[IndicesOf[PD,TangentM1][term]];
+		pertslist = term //.PD[i_]@smth_:>smth;
+
+		(* Listify perturbations *)
+		pertslist = Replace[pertslist, Times->List, {1}, Heads->True];
+		pertslist = pertslist //.Power[pert_, n_]:>Table[pert, {i, n}];
+		If[ToString[Head[pertslist]]!="List", pertslist = {pertslist}];
+		pertslist = Flatten@pertslist;
+
+		(* Apply hierarchy - get perturbations order *)
+		pertslist = pertslist //.pertphi[LI[ord_]] :> ord*wPhi;
+		pertslist = pertslist //.pertpsi[LI[ord_]] :> ord*wPsi;
+		pertslist = pertslist //.pertchi[LI[ord_]] :> ord*wChi;
+		pertslist = pertslist //.pertP[LI[ord_]] :> ord*wP;
+		pertslist = pertslist //.pertxi[LI[ord_]] :> ord*wP+wTders;
+		pertslist = pertslist //.pertS[LI[ord_],i_] :> ord*wSvec;
+		pertslist = pertslist //.perth[LI[ord_],i_,j_] :> ord*whten;
+		pertslist = pertslist //.pertdensity[LI[ord_]] :> ord*wDensity;
+		pertslist = pertslist //.pertvelocity[LI[ord_]] :> ord*wVelocity;
+		pertslist = pertslist //.pertpressure[LI[ord_]] :> ord*wPressure;
+		pertslist = pertslist //.pertshear[LI[ord_]] :> ord*wShear;
+		pertslist = pertslist //.pertvelocityvec[LI[ord_],i_] :> ord*wVelocityVec;
+		pertslist = pertslist //.pertshearvec[LI[ord_],i_] :> ord*wShearVec;
+		pertslist = pertslist //.pertshearten[LI[ord_],i_,j_] :> ord*wShearTen;
+		count = Total@pertslist;
+
+		(* Apply hierarchy - add derivatives weights *)
+		count += nSders*wSders;
+		count += nTders*wTders;
+		
+		count
+	];
+
+	(* Number of Time derivatives in coefficients *)
+	TimeDerivativeOrder[coeff_] := Module[{tmpint, q},
+	
+	  tmpint = coeff /. {
+	    f_Symbol[] :> Module[{name, prefix, n},
+	      name = SymbolName[f];
+	      prefix = StringCases[name, RegularExpression["^p+rime"]];
+	      n = Total[(StringLength[#] - 4) & /@ prefix] +
+	          Boole[StringEndsQ[name, "hubbleC"]];
+	      q^n
+	    ]
+	  };
+	
+	  Exponent[tmpint, q]
+	];	
+
+	(* Listify sums in expr *)
+	tmp = expr // Expand;
+	tmp = Replace[tmp, Plus->List, {1}, Heads->True];
+	If[ToString[Head[tmp]]!="List", tmp = {tmp}];
+
+	(* Get list of perturbations and coefficients *)
+	perts = Coeff[#]&/@tmp;
+	coeffs = Cases[perts, Coeff[x_] :> x, Infinity];
+	perts = perts //.Coeff[__]:>1;
+	(* Count number of time derivatives in coefficients *)
+	coeffs = TimeDerivativeOrder /@ coeffs;
+	(* Order of perturbations *)
+	order = OrderPerts[#]&/@perts;
+	(* Sum weights of perturbations and coefficients *)
+	order += wTders*coeffs;
+	
+	(* Get minimum order *)
+	minorder = Min@order;
+	(* Create filter for max order *)
+	posorder = Position[order, _?(# <= minorder + DeltaLeading &), {1}];
+	
+	(* Get final expression *)
+	tmp = Extract[tmp, posorder];
+	tmp = Total@tmp;
+	
+	tmp
+]
+
+
 (* ::Subsection::Closed:: *)
 (*ApplyInvLap*)
 
@@ -1883,7 +1991,7 @@ ApplyInvLap[expr_] := Module[{tmp},
 ]
 
 
-(* ::Subsection:: *)
+(* ::Subsection::Closed:: *)
 (*RunIf*)
 
 
