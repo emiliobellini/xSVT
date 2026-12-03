@@ -201,18 +201,9 @@ large expressions. Finally, args is a list that contains all the additional argu
 If there are no additional parameters an empty list should be passed. \
 Check Options[Listify] for a full list of available options.";
 
-ListMethod::usage =
-"ListMethod (default: 'All') is an option for ListMethod. Possible values are 'All', 'Part', 'Collect' and 'SamePerts'.\
-If method is 'All', the input expression is decomposed at once. If method is 'Part', the input expression \
-is decomposed in many parts of equal length, set by the option PartLength. If method is 'Collect', the terms \
-in CollectVars are first collected in the input expression, and then the decomposition is run on each of these \
-terms. If it is 'SamePerts', terms with the same perturbations will be collected together. 'Part', \
-'Collect' and 'SamePerts' are particularly useful for long expressions. Tipically you do not want to run \
-ToCanonical on more than 10^4 terms at once.";
+ListMethod::usage = "All, Part, Collect or SamePerts selects a batching method. SVTExpand also accepts Automatic or {\"Part\", \"SamePerts\"} for local reduction followed by global regrouping.";
 
-PartLength::usage =
-"PartLength (default: 1000) is an option for Listify. It accepts positive integers. If \
-Method = 'Listify' it fixes the length of each part of the expression.";
+PartLength::usage = "Positive batch size for Part, or maximum batch size for Automatic (default 1000).";
 
 CollectVars::usage =
 "CollectVars (default: {}) is an option for Listify. It accepts a list of variables to collect and internally \
@@ -291,20 +282,14 @@ applying the expansion rules. Setting it to a small value can speed up calculati
 (*SVTDecomposition*)
 
 
-SVTDecomposition::usage =
-"SVTDecomposition[expr, orderPT, freeindsrules] is the main function of xSVT. The pipeline can be \
-divided in 4 blocks, each one can be activated and deactivated (default: all active) by a dedicated \
-option. They are:
-(i) SVTPerturbation: perturb expr at ExpansionOrder;
-(ii) GRToBuildingBlocks: expr, a covariant expression on the space-time manifold, is expanded on its \
-building blocks, i.e. quantities with associated decomposition rules in $DecompositionRules;
-(iii) SplitSpaceTime: split dummy space-time indices into space and time as well as use IndicesRules \
-to replace the free indices. This module starts the 3+1 decomposition, but tensors are still the \
-space-time ones with space and time indices;
-(iv) SVTExpand: apply the decomposition rules stored in $DecompositionRules and canonicalize expr with \
-the properties of vectors and tensors on the space manifold. This module completes the 3+1 decomposition.
-Check Options[SVTDecomposition] for a full list of available options.";
+SVTDecomposition::usage = "SVTDecomposition[expr, order] returns raw component expressions (a scalar expression for scalar input, an association for indexed input). ComponentSplits selects explicit components. SVTDecomposition[expr, order, split] computes one component.";
 
+CheckpointDirectory::usage = "CheckpointDirectory -> dir enables resumable local WXF checkpoints. None disables disk checkpoints.";
+CheckpointContext::usage = "CheckpointContext identifies additional user-defined gauge choices, tensor definitions or substitutions. Change it when changing external definitions.";
+ProgressInterval::usage = "Minimum seconds between batch progress messages (default 60).";
+StageOptions::usage = "An association from stage functions to lists of options, e.g. <|GRToBuildingBlocks -> {PartLength -> 400}|>.";
+ComponentSplits::usage = "An association from output labels to free-index substitutions. Automatic selects scalar, vector or symmetric metric components; specify other tensors explicitly.";
+PrepareRules::usage = "PrepareRules enables notebook building blocks and their reusable rules for equation-level decomposition.";
 
 SVTPerturbationQ::usage =
 "SVTPerturbationQ (default: True) is a boolean option for SVTDecomposition which switches on/off the \
@@ -332,7 +317,7 @@ The left-hand side is given by the input expression (after substituting the righ
 right-hand side is the result. It is particularly convenient to decompose long calculation in smaller ones.";
 
 StorePosition::usage =
-"StorePosition (default: 1) is an integer option for SVTDecomposition. If StoreResultQ==True, it stores the result of \
+"StorePosition (default: Automatic, 1 + PT order) is an option for SVTDecomposition. If StoreResultQ==True, it stores the result of \
 the computation in the derived rules of $DecompostionRules, i.e. $DecompostionRules[[2, StorePosition]].";
 
 

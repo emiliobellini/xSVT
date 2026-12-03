@@ -141,11 +141,19 @@ PertQ[tens_] := Module[
 ]
 
 
+(* Multiplicity matters; derivatives and dummy index names do not. *)
+perturbationKey[term_] := Sort@Flatten[perturbationFactors /@
+	If[Head[term] === Times, List @@ term, {term}]];
+perturbationFactors[Power[x_, n_Integer?Positive]] := ConstantArray[perturbationFactors[x], n];
+perturbationFactors[PD[_][x_]] := perturbationFactors[x];
+perturbationFactors[Global`CD[_][x_]] := perturbationFactors[x];
+perturbationFactors[Scalar[x_]] := perturbationKey[x];
+perturbationFactors[x_] := If[PertQ[x], {Head[x]}, {}];
+
 ListifyExpr[expr_, method_, partlength_, collectvars_] := Module[
 	{
 	tmpexpr = expr,
-	tmpexpr1, tmpexpr2, tmpexpr3,
-	count, lengths, findperts, pos
+	tmpexpr1, count, lengths
 	},
 
 	If[Head[tmpexpr]=!=Plus, tmpexpr = Expand[tmpexpr], tmpexpr = tmpexpr];
@@ -175,22 +183,8 @@ ListifyExpr[expr_, method_, partlength_, collectvars_] := Module[
 		tmpexpr = Union[tmpexpr1,tmpexpr2];*)
 	];
 	If[method==="SamePerts",
-		findperts[elem_]:=Module[{tmpelem},
-			tmpelem = elem //.Plus->List //.Times->List;
-			tmpelem = tmpelem //.Power[x_,exp_]:>Table[x,{i,exp}] //.PD[_]@obj_:>obj;
-			tmpelem = tmpelem // Flatten;
-			tmpelem = tmpelem*Boole[xSVTUtilities`PertQ[#]&/@tmpelem];
-			tmpelem = DeleteCases[tmpelem,0];
-			Head[#]&/@tmpelem
-		];
-		tmpexpr1 = Flatten@{Replace[tmpexpr,Plus->List,{1},Heads->True]};
-		tmpexpr2 = findperts[#]&/@tmpexpr1;
-		tmpexpr2 = Sort[#]&/@tmpexpr2;
-		tmpexpr3 = DeleteDuplicates[tmpexpr2];
-		pos=Position[tmpexpr2,#]&/@tmpexpr3;
-		pos=Flatten[#]&/@pos;
-		tmpexpr1 = tmpexpr1[[#]]&/@pos;
-		tmpexpr = ReplaceRepeated[#,List->Plus]&/@tmpexpr1;
+		tmpexpr1 = If[Head[tmpexpr] === Plus, List @@ tmpexpr, {tmpexpr}];
+		tmpexpr = Total /@ GatherBy[tmpexpr1, perturbationKey];
 	];
 	If[Head[tmpexpr]=!=List, tmpexpr={tmpexpr}];
 	tmpexpr
@@ -862,42 +856,6 @@ DefTensorSVT[tensor_, man_, sym_, opts : OptionsPattern[{DefTensorSVT, GlobalOpt
 (*Listify*)
 
 
-Options[Listify] = {
-	ListMethod   -> "All",
-	PartLength   -> 1000,
-	CollectVars  -> {},
-	Verbose      -> False
-};
-
-Listify[fun_, expr_, args_, OptionsPattern[]] := Module[
-	{
-	method      = OptionValue@ListMethod,
-	partlength  = OptionValue@PartLength,
-	collectvars = OptionValue@CollectVars,
-	verbose     = OptionValue@Verbose,
-	maxlength   = 100,
-	tmpexpr, x, time, lengths, dprint
-	},
-
-	(** Check that the input is as expected **)
-	Assert[StringQ@method && MemberQ[{"All", "Part", "Collect", "SamePerts"}, method]];
-	If[method==="Part", Assert[IntegerQ[partlength] && partlength>0]];
-	If[method==="Collect", Assert[Head[collectvars]==List]];
-
-	tmpexpr = xSVTUtilities`ListifyExpr[expr, method, partlength, collectvars];
-	lengths = Map[If[Head[#]===Plus,Length[#],1]&,tmpexpr];
-	If[verbose,xSVTUtilities`PrintLevel["Listify produced array with lengths: "<>ToString[lengths],1]];
-	Table[
-		{time, tmpexpr[[x]]} = Timing@fun[tmpexpr[[x]], Sequence@@args];
-		If[verbose && Length@tmpexpr>1,
-			xSVTUtilities`PrintLevel["Step "<>ToString[x]<>"/"<>ToString[Length@tmpexpr]<>" evaluated in "<>ToString[time]<>" seconds.", 1]
-		];, {x, Length@tmpexpr}];
-	tmpexpr = xSVTUtilities`DeListifyExpr[tmpexpr];
-	
-	tmpexpr
-]
-
-
 (* ::Subsection::Closed:: *)
 (*SortRiemannIndices*)
 
@@ -1206,14 +1164,14 @@ SVTPerturbation[expr_, order_, opts : OptionsPattern[{SVTPerturbation, GlobalOpt
 (*SVTExpand*)
 
 
-Options[SVTExpand] = {
+Options[xSVTUtilities`expandBatch] = {
 	UseDerivedResults   -> True,
 	CheckDivTraceFree -> True,
 	FullExpand -> True,
 	DecompositionRules  -> "$SVTDecompositionRules"
 };
 
-SVTExpand[expr_, opts:OptionsPattern[{SVTExpand, GlobalOptionsSVT}]] := Module[
+xSVTUtilities`expandBatch[expr_, opts:OptionsPattern[{xSVTUtilities`expandBatch, GlobalOptionsSVT}]] := Module[
 	{
 	(** Read options **)
 	verbose = OptionValue@Verbose,
@@ -1281,152 +1239,7 @@ SVTExpand[expr_, opts:OptionsPattern[{SVTExpand, GlobalOptionsSVT}]] := Module[
 (*SVTDecomposition*)
 
 
-Options[SVTDecomposition] = Join[{
-	SVTPerturbationQ           -> True,
-	GRToBuildingBlocksQ        -> True,
-	SplitSpaceTimeQ            -> True,
-	SVTExpandQ                 -> True,
-	StoreResultQ               -> False,
-	StorePosition              -> 1,
-	StoreName                  -> None,
-	MaxBytesPrint              -> 20000
-}, Options[GRToBuildingBlocks], Options[SplitSpaceTime], Options[SVTPerturbation], Options[SVTExpand], Options[Listify]];
-
-SVTDecomposition[expr_, orderPT_, freeindsrules_, opts : OptionsPattern[{SVTDecomposition, GlobalOptionsSVT}]] := Module[
-	{
-	(** Read options **)
-	verbose                 = OptionValue@Verbose,
-	runSVTPerturbation      = OptionValue@SVTPerturbationQ,
-	runGRToBuildingBlocks   = OptionValue@GRToBuildingBlocksQ,
-	runSplitSpaceTime       = OptionValue@SplitSpaceTimeQ,
-	runSVTExpand            = OptionValue@SVTExpandQ,
-	cd                      = CovDOfMetric@OptionValue@Metric4D,
-	storeresults            = OptionValue@StoreResultQ,
-	tanm1                   = Tangent@OptionValue@Manifold1D,
-	tanm3                   = Tangent@OptionValue@Manifold3D,
-	tanm4                   = Tangent@OptionValue@Manifold4D,
-	decrules                = OptionValue@DecompositionRules,
-	storeposition           = OptionValue@StorePosition,
-	storename               = OptionValue@StoreName,
-	bytesprint              = OptionValue@MaxBytesPrint,
-	baserules               = ToExpression[OptionValue@DecompositionRules][[1]],
-	(** Additional variables **)
-	tmpexpr = expr,
-	time1, time2, opts1, opts2, opts3
-	},
-
-	(** Check that the input is as expected **)
-	On[Assert];
-	Validate[tmpexpr];
-	Assert[IntegerQ@orderPT && orderPT>=0];
-	Assert[BooleanQ@verbose];
-	Assert[BooleanQ@runSVTPerturbation];
-	Assert[BooleanQ@runGRToBuildingBlocks];
-	Assert[BooleanQ@runSplitSpaceTime];
-	Assert[BooleanQ@runSVTExpand];
-	Assert[BooleanQ@storeresults];
-	Assert[VBundleQ@tanm1 && DimOfVBundle@tanm1==1];
-	Assert[VBundleQ@tanm3 && DimOfVBundle@tanm3==3];
-	Assert[VBundleQ@tanm4 && DimOfVBundle@tanm4==4];
-	Assert[IntegerQ@bytesprint];
-
-	If[runSVTPerturbation, Assert[IntegerQ[orderPT] && orderPT>=0]];
-	If[runSplitSpaceTime,
-		Assert[Head[freeindsrules]==List];
-		Assert[AllTrue[freeindsrules, Head[#]===Rule || Head[#]===RuleDelayed &]];
-		With[{
-			indsL = Sort[#[[1]]&/@freeindsrules //.List->IndexList],
-			indsR = Sort[#[[2]]&/@freeindsrules //.List->IndexList]
-			},
-			Assert[AllTrue[indsL, VBundleOfIndex[#]===tanm4 && UpIndexQ[#] &]];
-			Assert[AllTrue[indsR, (VBundleOfIndex[#]===tanm3 || VBundleOfIndex[#]===tanm1) && UpIndexQ[#] &]];
-			Assert[Length[indsL]==Length[DeleteDuplicates[indsL]]];
-			Assert[Length[indsR]==Length[DeleteDuplicates[indsR]]];
-			Assert[Evaluate[Sort[Abs[#]&/@IndicesOf[Free][tmpexpr] //.Abs[a_]:>a]]===indsL];
-		];
-	];
-	If[storeresults, Assert[xTensorQ@Head@storename]];
-	Assert[Head[OptionValue@ListMethod]===List || Head[OptionValue@ListMethod]===String];
-	If[Head[OptionValue@ListMethod]===List, Assert[Length[OptionValue@ListMethod]==4]];
-	Off[Assert];
-	
-	opts2 = xSVTUtilities`FindOptions[{opts}, SVTDecomposition, Listify];
-
-	(* Substitute the stress energy tensor with its definition *)
-	tmpexpr = tmpexpr //.$StressEnergyDecomposition // Expand;
-
-	(* Perturbation *)
-	If[runSVTPerturbation && orderPT>0,
-		If[verbose, xSVTUtilities`PrintLevel["1 - Running SVTPerturbation module", 0]];
-		time1 = SessionTime[];
-		opts1 = xSVTUtilities`FindOptions[{opts}, SVTDecomposition, SVTPerturbation];
-		opts3 = opts2 /.Rule[ListMethod,val_]/;Head[val]===List:>Rule[ListMethod,val[[1]]];
-		tmpexpr = Listify[SVTPerturbation, tmpexpr, {orderPT, opts1}, opts3];
-		time2 = SessionTime[];
-		If[verbose, xSVTUtilities`PrintLevel["Done! Evaluated module in "<>ToString[time2-time1]<>" seconds.", 1]];,
-		If[verbose, xSVTUtilities`PrintLevel["1 - No SVTPerturbation module requested. I am skipping it!", 0]];
-	];
-
-	(* GRToBuildingBlocks *)
-	If[runGRToBuildingBlocks,
-		If[verbose, xSVTUtilities`PrintLevel["2 - Running GRToBuildingBlocks module", 0]];
-		time1 = SessionTime[];
-		opts1 = xSVTUtilities`FindOptions[{opts}, SVTDecomposition, GRToBuildingBlocks];
-		opts3 = opts2 /.Rule[ListMethod,val_]/;Head[val]===List:>Rule[ListMethod,val[[2]]];
-		tmpexpr = Listify[GRToBuildingBlocks, tmpexpr, {cd, opts1}, opts3];
-		time2 = SessionTime[];
-		If[verbose, xSVTUtilities`PrintLevel["Done! Evaluated module in "<>ToString[time2-time1]<>" seconds.", 1]];,
-		If[verbose, xSVTUtilities`PrintLevel["2 - No GRToBuildingBlocks module requested. I am skipping it!", 0]];
-	];
-
-	(* SplitSpaceTime *)
-	If[runSplitSpaceTime,
-		If[verbose, xSVTUtilities`PrintLevel["3 - Running SplitSpaceTime module", 0]];
-		time1 = SessionTime[];
-		opts1 = xSVTUtilities`FindOptions[{opts}, SVTDecomposition, SplitSpaceTime];
-		opts3 = opts2 /.Rule[ListMethod,val_]/;Head[val]===List:>Rule[ListMethod,val[[3]]];
-		tmpexpr = Listify[SplitSpaceTime, tmpexpr, {freeindsrules, opts1}, opts3];
-		time2 = SessionTime[];
-		If[verbose, xSVTUtilities`PrintLevel["Done! Evaluated module in "<>ToString[time2-time1]<>" seconds.", 1]];,
-		If[verbose, xSVTUtilities`PrintLevel["3 - No SplitSpaceTime module requested. I am skipping it!", 0]];
-	];
-
-	(* SVTExpand *)
-	If[runSVTExpand,
-		If[verbose, xSVTUtilities`PrintLevel["4 - Running SVTExpand module", 0]];
-		time1 = SessionTime[];
-		opts1 = xSVTUtilities`FindOptions[{opts}, SVTDecomposition, SVTExpand];
-		opts3 = opts2 /.Rule[ListMethod,val_]/;Head[val]===List:>Rule[ListMethod,val[[4]]];
-		tmpexpr = Listify[SVTExpand, tmpexpr, {opts1}, opts3];
-		time2 = SessionTime[];
-		If[verbose, xSVTUtilities`PrintLevel["Done! Evaluated module in "<>ToString[time2-time1]<>" seconds.", 1]];,
-		If[verbose, xSVTUtilities`PrintLevel["4 - No SVTExpand module requested. I am skipping it!", 0]];
-	];
-
-	(* storeresults *)
-	If[storeresults,
-		If[verbose, xSVTUtilities`PrintLevel["5 - Storing result in $DecompositionRules", 0]];
-		Module[{
-			timevecs, right, rule, step, myUnion
-		},
-			timevecs = IndicesOf[Free,tanm1][storename] /.IndexList->List;
-			timevecs = Cases[timevecs,a_:>timevec[a]];
-			timevecs = timevecs /.List->Times;
-			right = timevecs*tmpexpr // Expand // ReplaceDummies // ScreenDollarIndices;
-			rule = MakeRule[{Evaluate@storename, Evaluate@right}, Evaluate->True];
-			If[verbose,
-				If[ByteCount[right]<=bytesprint,
-					xSVTUtilities`PrintLevel[Row[{ScreenDollarIndices@storename, " \[RuleDelayed] ", ScreenDollarIndices@right}], 1];,
-					xSVTUtilities`PrintLevel[Row[{ScreenDollarIndices@storename, " \[RuleDelayed] ... (too long expression!)"}], 1];
-				];
-			];
-            Function[{lhs}, lhs = Insert[Symbol[decrules], rule[[1]], {2,storeposition,-1}], HoldAll] @@ MakeExpression[decrules, StandardForm];
-		];
-	];
-
-	tmpexpr
-]
-
+Get[FileNameJoin[{$CodeDirectory, "Core", "decomposition.wl"}]];
 
 (* ::Section:: *)
 (*PrintWell*)
